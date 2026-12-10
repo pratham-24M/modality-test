@@ -2,4 +2,6 @@
 .venv/
 __pycache__/
 *.py[cod]
-results/
+results/*
+!results/2397734.jpg
+!results/Screenshot 2026-12-10 235302.png
