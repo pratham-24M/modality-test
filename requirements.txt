@@ -7,3 +7,5 @@ openpyxl>=3.1,<4.0
 lxml>=5.0,<6.0
 openai>=1.30,<3.0
 python-dotenv>=1.0,<2.0
+filelock>=3.13,<4.0
+xlrd>=2.0,<3.0
