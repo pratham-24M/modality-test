@@ -9,6 +9,7 @@ import json
 import mimetypes
 import os
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -347,15 +348,34 @@ def save_result_files(report: dict, output_dir: Path) -> tuple[Path, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().astimezone()
     timestamp_text = timestamp.isoformat(timespec="seconds")
-    filename_timestamp = timestamp.strftime("%Y%m%d-%H%M%S-%f")
-    report["generated_at"] = timestamp_text
+    stored_report = {**report, "generated_at": timestamp_text}
+    json_path = output_dir / "rag-results.json"
+    csv_path = output_dir / "rag-results.csv"
 
-    json_path = output_dir / f"rag-result-{filename_timestamp}.json"
-    csv_path = output_dir / f"rag-result-{filename_timestamp}.csv"
-    json_path.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    if json_path.exists():
+        existing_reports = json.loads(json_path.read_text(encoding="utf-8"))
+        if not isinstance(existing_reports, list):
+            raise ValueError(f"{json_path} must contain a JSON array of reports.")
+    else:
+        existing_reports = []
+    existing_reports.append(stored_report)
+
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=output_dir,
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary_path = Path(handle.name)
+            json.dump(existing_reports, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        os.replace(temporary_path, json_path)
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
 
     fields = [
         "generated_at",
@@ -371,11 +391,11 @@ def save_result_files(report: dict, output_dir: Path) -> tuple[Path, Path]:
         "hit_at_k",
     ]
     rows = []
-    for match in report.get("retrieved", []):
+    for match in stored_report.get("retrieved", []):
         rows.append({
             "generated_at": timestamp_text,
-            "query": report.get("query", ""),
-            "answer": report.get("answer", ""),
+            "query": stored_report.get("query", ""),
+            "answer": stored_report.get("answer", ""),
             "chunk_id": match.get("chunk_id", ""),
             "modality": match.get("modality", ""),
             "source": match.get("source", ""),
@@ -384,7 +404,7 @@ def save_result_files(report: dict, output_dir: Path) -> tuple[Path, Path]:
             "metadata": json.dumps(match.get("metadata", {}), ensure_ascii=False),
         })
 
-    evaluation = report.get("evaluation")
+    evaluation = stored_report.get("evaluation")
     if evaluation:
         for case in evaluation.get("results", []):
             for match in case.get("retrieved", []):
@@ -400,13 +420,16 @@ def save_result_files(report: dict, output_dir: Path) -> tuple[Path, Path]:
     if not rows:
         rows.append({
             "generated_at": timestamp_text,
-            "query": report.get("query", ""),
-            "answer": report.get("answer", ""),
+            "query": stored_report.get("query", ""),
+            "answer": stored_report.get("answer", ""),
         })
 
-    with csv_path.open("w", newline="", encoding="utf-8-sig") as handle:
+    needs_header = not csv_path.exists() or csv_path.stat().st_size == 0
+    encoding = "utf-8-sig" if needs_header else "utf-8"
+    with csv_path.open("a", newline="", encoding=encoding) as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
-        writer.writeheader()
+        if needs_header:
+            writer.writeheader()
         writer.writerows(rows)
 
     return json_path, csv_path

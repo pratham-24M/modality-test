@@ -65,10 +65,13 @@ support image input.
 model to generate an answer. For image chunks, it also sends the corresponding
 image file to the gateway as an image input.
 
-When using `--query`, `--ask`, or `--evaluate`, the program saves a timestamped
-JSON report and CSV table under `results/`. Reports include the run time, input
-file names, query, answer (when requested), retrieved chunks and scores, and
-evaluation metrics (when requested). The CSV has one row per retrieved chunk.
+When using `--query`, `--ask`, or `--evaluate`, the program appends each run to
+one JSON report (`results/rag-results.json`) and one CSV table
+(`results/rag-results.csv`). The JSON file is an array of reports. Each report
+includes the run time, input file names, query, answer (when requested),
+retrieved chunks and scores, and evaluation metrics (when requested). The CSV
+has one row per retrieved chunk and appends new rows without replacing earlier
+ones.
 Use `--output-dir C:\path\to\folder` to choose another output directory.
 The result files contain retrieved source text and model answers; keep them
 private if your source data is sensitive. They are not committed by default.

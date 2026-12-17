@@ -211,19 +211,41 @@ class MultimodalRAGTests(unittest.TestCase):
             }],
         }
 
-        json_path, csv_path = save_result_files(report, self.root / "results")
+        output_dir = self.root / "results"
+        json_path, csv_path = save_result_files(report, output_dir)
+        second_report = {
+            **report,
+            "query": "How many Blue Pens are in stock?",
+            "answer": "There are 12.",
+        }
+        second_json_path, second_csv_path = save_result_files(
+            second_report, output_dir
+        )
 
         self.assertTrue(json_path.is_file())
         self.assertTrue(csv_path.is_file())
-        saved_report = json.loads(json_path.read_text(encoding="utf-8"))
-        self.assertEqual(saved_report["answer"], "There are 4.")
-        self.assertIn("generated_at", saved_report)
+        self.assertEqual(second_json_path, json_path)
+        self.assertEqual(second_csv_path, csv_path)
+        saved_reports = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(saved_reports), 2)
+        self.assertEqual(saved_reports[0]["answer"], "There are 4.")
+        self.assertEqual(
+            saved_reports[1]["answer"], "There are 12."
+        )
+        self.assertIn("generated_at", saved_reports[0])
         with csv_path.open(encoding="utf-8-sig", newline="") as handle:
-            row = next(csv.DictReader(handle))
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 2)
+        row = rows[0]
         self.assertEqual(row["query"], report["query"])
         self.assertEqual(row["answer"], report["answer"])
         self.assertEqual(row["source"], "inventory.csv")
         self.assertEqual(row["text"], chunk.text)
+        self.assertEqual(rows[1]["query"], second_report["query"])
+        self.assertEqual(
+            sorted(path.name for path in output_dir.iterdir()),
+            ["rag-results.csv", "rag-results.json"],
+        )
 
 
 if __name__ == "__main__":
