@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import csv
+from datetime import datetime
 import importlib.util
 import json
 import mimetypes
@@ -330,6 +332,86 @@ def evaluate(index: RAGIndex, evaluation_file: Path) -> dict:
     }
 
 
+def serialize_match(chunk: Chunk, score: float) -> dict:
+    return {
+        "chunk_id": chunk.chunk_id,
+        "modality": chunk.modality,
+        "source": Path(chunk.source).name,
+        "score": score,
+        "text": chunk.text,
+        "metadata": chunk.metadata,
+    }
+
+
+def save_result_files(report: dict, output_dir: Path) -> tuple[Path, Path]:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().astimezone()
+    timestamp_text = timestamp.isoformat(timespec="seconds")
+    filename_timestamp = timestamp.strftime("%Y%m%d-%H%M%S-%f")
+    report["generated_at"] = timestamp_text
+
+    json_path = output_dir / f"rag-result-{filename_timestamp}.json"
+    csv_path = output_dir / f"rag-result-{filename_timestamp}.csv"
+    json_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    fields = [
+        "generated_at",
+        "query",
+        "answer",
+        "chunk_id",
+        "modality",
+        "source",
+        "score",
+        "text",
+        "metadata",
+        "hit_at_1",
+        "hit_at_k",
+    ]
+    rows = []
+    for match in report.get("retrieved", []):
+        rows.append({
+            "generated_at": timestamp_text,
+            "query": report.get("query", ""),
+            "answer": report.get("answer", ""),
+            "chunk_id": match.get("chunk_id", ""),
+            "modality": match.get("modality", ""),
+            "source": match.get("source", ""),
+            "score": match.get("score", ""),
+            "text": match.get("text", ""),
+            "metadata": json.dumps(match.get("metadata", {}), ensure_ascii=False),
+        })
+
+    evaluation = report.get("evaluation")
+    if evaluation:
+        for case in evaluation.get("results", []):
+            for match in case.get("retrieved", []):
+                rows.append({
+                    "generated_at": timestamp_text,
+                    "query": case.get("query", ""),
+                    "chunk_id": match.get("chunk_id", ""),
+                    "score": match.get("score", ""),
+                    "hit_at_1": case.get("hit_at_1", ""),
+                    "hit_at_k": case.get("hit_at_k", ""),
+                })
+
+    if not rows:
+        rows.append({
+            "generated_at": timestamp_text,
+            "query": report.get("query", ""),
+            "answer": report.get("answer", ""),
+        })
+
+    with csv_path.open("w", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    return json_path, csv_path
+
+
 def generate_answer(
     client,
     model: str,
@@ -444,6 +526,12 @@ def main() -> None:
     parser.add_argument("--top-k", "-k", type=int, default=5)
     parser.add_argument("--evaluate", type=Path, help="JSON evaluation cases")
     parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path(__file__).with_name("results"),
+        help="Directory for timestamped JSON and CSV results (default: results)",
+    )
+    parser.add_argument(
         "--vision-model",
         help="Optional Hugging Face image-to-text model",
     )
@@ -477,8 +565,10 @@ def main() -> None:
         )
     )
 
+    query = args.ask or args.query
+    answer = None
+    matches = []
     if args.query or args.ask:
-        query = args.ask or args.query
         matches = index.search(query, top_k=args.top_k)
         if args.ask:
             answer = generate_answer(
@@ -489,21 +579,32 @@ def main() -> None:
             )
             print(json.dumps({"answer": answer}, ensure_ascii=False, indent=2))
         if args.query:
-            matches = index.search(args.query, top_k=args.top_k)
-            print(json.dumps([
-                {
-                    "chunk_id": chunk.chunk_id,
-                    "modality": chunk.modality,
-                    "source": chunk.source,
-                    "score": score,
-                    "text": chunk.text,
-                    "metadata": chunk.metadata,
-                }
-                for chunk, score in matches
-            ], ensure_ascii=False, indent=2))
+            print(json.dumps(
+                [serialize_match(chunk, score) for chunk, score in matches],
+                ensure_ascii=False,
+                indent=2,
+            ))
 
+    evaluation_report = None
     if args.evaluate:
-        print(json.dumps(evaluate(index, args.evaluate), indent=2))
+        evaluation_report = evaluate(index, args.evaluate)
+        print(json.dumps(evaluation_report, ensure_ascii=False, indent=2))
+
+    if args.query or args.ask or args.evaluate:
+        report = {
+            "input_files": [path.name for path in paths],
+            "indexed_chunks": len(chunks),
+            "modalities": sorted({chunk.modality for chunk in chunks}),
+            "query": query,
+            "answer": answer,
+            "retrieved": [
+                serialize_match(chunk, score) for chunk, score in matches
+            ],
+            "evaluation": evaluation_report,
+        }
+        json_path, csv_path = save_result_files(report, args.output_dir)
+        print(f"Saved JSON results: {json_path}")
+        print(f"Saved CSV results: {csv_path}")
 
 
 if __name__ == "__main__":

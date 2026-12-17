@@ -1,3 +1,4 @@
+import csv
 import json
 import os
 import tempfile
@@ -16,6 +17,7 @@ from aura_rag import (
     evaluate,
     generate_answer,
     resolve_input_path,
+    save_result_files,
 )
 
 
@@ -186,6 +188,42 @@ class MultimodalRAGTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             client = create_gateway_client(dotenv_path=env_path)
         self.assertEqual(client.api_key, "test-gateway-key")
+
+    def test_result_report_is_saved_as_json_and_csv(self):
+        source_path = self.root / "private-folder" / "inventory.csv"
+        chunk = Chunk(
+            chunk_id="inventory.csv:inventory.csv:row-0",
+            modality="table",
+            source=str(source_path),
+            text="item: Red Marker; stock: 4",
+            metadata={"row": 0},
+        )
+        report = {
+            "query": "How many Red Markers are in stock?",
+            "answer": "There are 4.",
+            "retrieved": [{
+                "chunk_id": chunk.chunk_id,
+                "modality": chunk.modality,
+                "source": Path(chunk.source).name,
+                "score": 0.9,
+                "text": chunk.text,
+                "metadata": chunk.metadata,
+            }],
+        }
+
+        json_path, csv_path = save_result_files(report, self.root / "results")
+
+        self.assertTrue(json_path.is_file())
+        self.assertTrue(csv_path.is_file())
+        saved_report = json.loads(json_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved_report["answer"], "There are 4.")
+        self.assertIn("generated_at", saved_report)
+        with csv_path.open(encoding="utf-8-sig", newline="") as handle:
+            row = next(csv.DictReader(handle))
+        self.assertEqual(row["query"], report["query"])
+        self.assertEqual(row["answer"], report["answer"])
+        self.assertEqual(row["source"], "inventory.csv")
+        self.assertEqual(row["text"], chunk.text)
 
 
 if __name__ == "__main__":
