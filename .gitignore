@@ -5,3 +5,5 @@ __pycache__/
 results/*
 !results/2397734.jpg
 !results/Screenshot 2026-12-10 235302.png
+!results/rag-results.csv
+!results/rag-results.json
